@@ -7,9 +7,11 @@ gate, then writes it to ``entry.txt`` in the directory named by
 """
 
 import os
+import unicodedata
 from pathlib import Path
 
 MAX_CHARS = 140
+MIN_CHARS = 1
 
 ENTRY = (
     "Sorry I'm late, kid — your neighbor left out cookies and eggnog. "
@@ -24,14 +26,27 @@ def validate(entry: str) -> str:
     programming error in this file, so fail loudly instead of writing
     an entry the checker would reject.
     """
-    if not 1 <= len(entry) <= MAX_CHARS:
+    if not MIN_CHARS <= len(entry) <= MAX_CHARS:
         raise ValueError(
-            f"entry must be 1-{MAX_CHARS} characters, got {len(entry)}"
+            f"entry must be {MIN_CHARS}-{MAX_CHARS} characters, "
+            f"got {len(entry)}"
         )
-    if "\n" in entry or "\r" in entry:
-        raise ValueError("entry must be a single line, no line breaks")
     if entry != entry.strip():
         raise ValueError("entry must not have leading/trailing whitespace")
+    if "  " in entry:
+        raise ValueError("entry must use single spaces between words")
+    for char in entry:
+        # Reject line breaks, tabs, and any other control/format
+        # characters (Unicode categories Cc/Cf): the gate expects one
+        # line of plain printable UTF-8 text.
+        if unicodedata.category(char) in {"Cc", "Cf"}:
+            raise ValueError(
+                f"entry contains a non-printable character: {char!r}"
+            )
+    # The text must round-trip through UTF-8 exactly, so the bytes the
+    # checker reads decode back to the same single line.
+    if entry.encode("utf-8").decode("utf-8") != entry:
+        raise ValueError("entry does not round-trip through UTF-8")
     return entry
 
 
@@ -42,9 +57,21 @@ def output_dir() -> Path:
     return out_dir
 
 
+def write_entry(entry: str, out_dir: Path) -> Path:
+    """Write ``entry`` plus one trailing newline, atomically.
+
+    Writing to a sibling temp file and renaming means a checker never
+    observes a half-written ``entry.txt``.
+    """
+    target = out_dir / "entry.txt"
+    tmp = out_dir / ".entry.txt.tmp"
+    tmp.write_text(entry + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(target)
+    return target
+
+
 def main() -> None:
-    entry = validate(ENTRY)
-    (output_dir() / "entry.txt").write_text(entry + "\n", encoding="utf-8")
+    write_entry(validate(ENTRY), output_dir())
 
 
 if __name__ == "__main__":
